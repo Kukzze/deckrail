@@ -673,6 +673,75 @@ class Rows(unittest.TestCase):
             self.refresh([window("@1", 1, active="1")], session)
             self.assertEqual(git.call_count, 1)
 
+    def test_cursor_scrolls_into_view_while_wheel_still_scrolls(self):
+        windows = [window("@%d" % n, n, label="s%d" % n) for n in range(1, 9)]
+        self.refresh(windows, [])
+        self.deck.cursor = "@1"
+
+        def drawn():
+            self.deck.scr = mock.Mock()
+            self.deck.scr.getmaxyx.return_value = (10, 30)
+            with mock.patch.object(self.deck, "c", return_value=0), \
+                 mock.patch.object(sidebar.curses, "color_pair", return_value=0):
+                self.deck.draw()
+            return {v.get("key") for v in self.deck.hit.values() if isinstance(v, dict)}
+
+        self.assertIn("@1", drawn())
+        self.assertEqual(self.deck.top, 0)
+        for _ in range(7):
+            self.deck.key("j")
+            drawn()
+            self.assertIn(self.deck.cursor, drawn())
+        self.assertEqual(self.deck.cursor, "@8")
+        self.assertGreater(self.deck.top, 0)
+
+        for _ in range(7):
+            self.deck.key("k")
+            drawn()
+            self.assertIn(self.deck.cursor, drawn())
+        self.assertEqual(self.deck.cursor, "@1")
+        self.assertLessEqual(self.deck.top, 2)
+
+        self.deck.cursor = "@4"
+        self.deck.top = 0
+        drawn()
+        with mock.patch.object(sidebar.curses, "BUTTON5_PRESSED", 1 << 21, create=True), \
+             mock.patch.object(sidebar.curses, "getmouse", return_value=(0, 0, 1, 0, 1 << 21)):
+            self.deck.key(sidebar.curses.KEY_MOUSE)
+        self.assertEqual(self.deck.top, 2)
+        drawn()
+        self.assertEqual(self.deck.top, 2)
+
+        # J and K move the session, not just the cursor, and the moved row stays in view.
+        order = ["@%d" % n for n in range(1, 9)]
+        windows = {w: window(w, int(w[1:]), label="s" + w[1:]) for w in order}
+
+        def tmux_sessions(*args):
+            if args[0] == "swap-window":
+                a, b = args[args.index("-s") + 1], args[args.index("-t") + 1]
+                i, j = order.index(a), order.index(b)
+                order[i], order[j] = order[j], order[i]
+            elif args[0] == "list-windows":
+                return mock.Mock(stdout="\n".join(windows[w] for w in order))
+            return mock.Mock(stdout="")
+
+        with mock.patch.object(tmux, "sessions", side_effect=tmux_sessions):
+            for _ in range(4):
+                self.deck.key("J")
+                with mock.patch.object(claude, "live_sessions", return_value={}):
+                    self.deck.refresh()
+                self.assertIn(self.deck.cursor, drawn())
+            self.assertEqual(order[-1], "@4")
+            self.assertEqual(self.deck.cursor, "@4")
+            self.assertGreater(self.deck.top, 2)
+            for _ in range(4):
+                self.deck.key("K")
+                with mock.patch.object(claude, "live_sessions", return_value={}):
+                    self.deck.refresh()
+                self.assertIn(self.deck.cursor, drawn())
+        self.assertEqual(order[3], "@4")
+        self.assertEqual(self.deck.cursor, "@4")
+
     def test_clicking_git_branch_activates_its_session(self):
         writes = []
 

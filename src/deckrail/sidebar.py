@@ -181,6 +181,7 @@ class Deck:
         self.search = ""
         self.searching = False
         self.layout = ""        # the window's width and number of panes
+        self.reveal = False     # scroll to the cursor on the next draw
 
     # ---- data -------------------------------------------------------------
     def refresh(self):
@@ -534,6 +535,7 @@ class Deck:
                 step = 1 if c == curses.KEY_DOWN else -1
                 if self.nav:
                     self.cursor = self.nav[max(0, min(i + step, len(self.nav) - 1))]["key"]
+                    self.reveal = True
                 return
             self.arrange()
             if self.search and self.current() and "header" in self.current():
@@ -554,10 +556,13 @@ class Deck:
             c = target
         if c in (curses.KEY_DOWN, "j") and self.nav:
             self.cursor = self.nav[min(i + 1, len(self.nav) - 1)]["key"]
+            self.reveal = True
         elif c in (curses.KEY_UP, "k") and self.nav:
             self.cursor = self.nav[max(i - 1, 0)]["key"]
+            self.reveal = True
         elif c in ("J", "K") and r:
             self.shift(r, 1 if c == "J" else -1)
+            self.reveal = True
         elif c == ",":
             self.editing = 0
         elif c == "u" and r and "header" not in r:
@@ -707,7 +712,14 @@ class Deck:
             lines += [(None, ""), new]
         help_rows = HINTS if h > 24 and self.settings["hints"] else []
         room = max(1, h - 2 - len(help_rows) - 1)
-        self.top = max(0, min(self.top, len(lines) - room))
+        limit = max(0, len(lines) - room)
+        self.top = min(self.top, limit)
+        if self.reveal:
+            n = next((i for i, (item, _val) in enumerate(lines)
+                      if isinstance(item, dict) and item.get("key") == self.cursor), None)
+            if n is not None:
+                self.top = max(0, min(min(max(self.top, n - room + 1), n), limit))
+            self.reveal = False
         for y, (item, val) in enumerate(lines[self.top:self.top + room], 1):
             if item is None:
                 self.put(y, 0, fit(val, w - 1), self.c(1))
